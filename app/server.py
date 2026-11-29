@@ -4,6 +4,7 @@ import onnxruntime as ort
 from PIL import Image
 from fastapi import FastAPI, WebSocket
 
+
 app = FastAPI()
 session = ort.InferenceSession("garbage_int8.onnx", providers=["CPUExecutionProvider"])
 classes = ["cardboard", "glass", "metal", "paper", "plastic", "trash"]
@@ -15,6 +16,13 @@ def preprocess(imageBytes):
     arr = (np.array(img, dtype=np.float32) / 255.0 - mean) / std
     return np.transpose(arr, (2, 0, 1))[None, ...]
 
+from fastapi.responses import FileResponse
+
+@app.get("/")
+async def index():
+    return FileResponse("index.html")
+
+confidenceThreshold = 0.30
 @app.websocket("/ws")
 async def streamPredict(ws: WebSocket):
     await ws.accept()
@@ -25,8 +33,12 @@ async def streamPredict(ws: WebSocket):
         latencyMs = (time.perf_counter() - start) * 1000
         probs = np.exp(logits) / np.sum(np.exp(logits))
         idx = int(np.argmax(probs))
+        topProb = float(probs[idx])
+
+        isKnown = topProb >= confidenceThreshold
         await ws.send_json({
-            "label": classes[idx],
-            "confidence": round(float(probs[idx]) * 100, 1),
-            "latency_ms": round(latencyMs, 1)
+            "label": classes[idx] if isKnown else "Object unknown",
+            "confidence": round(topProb * 100, 1),
+            "latency_ms": round(latencyMs, 1),
+            "known": isKnown
         })
